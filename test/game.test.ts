@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildBoard } from "../lib/board.ts";
+import { MIN_ROUNDS, buildBoard } from "../lib/board.ts";
 import {
   GRACE_MS,
   ROUND_MS,
@@ -11,8 +11,15 @@ import {
   startRound,
 } from "../lib/daily.ts";
 import { distanceKm, isLatLng, points } from "../lib/geo.ts";
-import { emptyDb, playKey } from "../lib/model.ts";
-import { checkPin, hashPin, sign, verify } from "../lib/secure.ts";
+import {
+  addAgg,
+  emptyWeek,
+  playKey,
+  winners,
+  type AllTime,
+  type Users,
+} from "../lib/model.ts";
+import { checkPassword, hashPassword, sign, verify } from "../lib/secure.ts";
 import { bangkokDate, weekDates, weekStart } from "../lib/time.ts";
 
 const BKK = { lat: 13.7563, lng: 100.5018 };
@@ -63,7 +70,7 @@ test("pickDistinct skips repeats and stops at the pool size", () => {
   );
 });
 
-test("a round is scored on time and zero when late", () => {
+test("a daily round is scored on time and zero when late", () => {
   const start = 1_000_000;
   const st = running(newGame("u1", "2026-12-29", "thailand", start));
 
@@ -104,77 +111,125 @@ test("signed tokens reject tampering and wrong shapes", () => {
   );
 });
 
-test("PIN hashes verify only the right PIN", () => {
-  const h = hashPin("1234");
-  assert.ok(checkPin("1234", h));
-  assert.equal(checkPin("4321", h), false);
-  assert.equal(checkPin("1234", "broken"), false);
+test("password hashes verify only the right password", () => {
+  const h = hashPassword("correct horse");
+  assert.ok(checkPassword("correct horse", h));
+  assert.equal(checkPassword("wrong horse", h), false);
+  assert.equal(checkPassword("correct horse", "broken"), false);
 });
 
-test("board ranks the week and all time per map", () => {
-  const db = emptyDb();
+test("winners: top total wins, ties share, solo games have no winner", () => {
+  const g = (pts: number[]) => ({
+    id: "g",
+    map: "world" as const,
+    date: "",
+    rounds: 4,
+    players: pts.map((points, i) => ({ user: `u${i}`, points })),
+  });
+  assert.deepEqual([...winners(g([10, 30, 20]))], ["u1"]);
+  assert.deepEqual([...winners(g([30, 30]))], ["u0", "u1"]);
+  assert.equal(winners(g([30])).size, 0);
+});
+
+test("board ranks by average per round, after enough rounds", () => {
+  const users: Users = {};
   for (const [id, name] of [
     ["a", "Aom"],
     ["b", "Ben"],
     ["c", "Cat"],
   ])
-    db.users.push({ id, name, pin: "", createdAt: "" });
-  const play = (
-    date: string,
-    user: string,
-    score?: number,
-    restarts?: number,
-  ) => {
-    db.plays[playKey(date, "world", user)] = {
-      user,
-      date,
-      map: "world",
-      startedAt: "",
-      ...(score === undefined ? {} : { finishedAt: "x", score }),
-      ...(restarts ? { restarts } : {}),
-    };
+    users[id] = { id, username: id, name, pass: "", createdAt: "" };
+  const week = emptyWeek();
+  // Aom: one daily (5 rounds) + one room game (6 rounds) = 11 rounds.
+  week.plays[playKey("2026-12-29", "world", "a")] = {
+    user: "a",
+    date: "2026-12-29",
+    map: "world",
+    startedAt: "",
+    finishedAt: "x",
+    score: 20000,
+    rounds: [4000, 4000, 4000, 4000, 4000],
   };
-  play("2026-12-21", "a", 20000); // previous week: counts for all time only
-  play("2026-12-28", "a", 10000);
-  play("2026-12-29", "a", 5000);
-  play("2026-12-28", "b", 15000, 1);
-  play("2026-12-29", "b"); // started, not finished
-  db.plays[playKey("2026-12-29", "thailand", "c")] = {
+  week.games.push({
+    id: "r1-1",
+    map: "world",
+    date: "2026-12-29",
+    rounds: 6,
+    players: [
+      { user: "a", points: 18000 },
+      { user: "b", points: 24000 },
+    ],
+  });
+  week.games.push({
+    id: "r1-2",
+    map: "world",
+    date: "2026-12-29",
+    rounds: 6,
+    players: [{ user: "b", points: 12000 }],
+  });
+  // Cat started today's daily but did not finish, after one restart; Thailand counts separately.
+  week.plays[playKey("2026-12-29", "world", "c")] = {
+    user: "c",
+    date: "2026-12-29",
+    map: "world",
+    startedAt: "",
+    restarts: 1,
+  };
+  week.plays[playKey("2026-12-29", "thailand", "c")] = {
     user: "c",
     date: "2026-12-29",
     map: "thailand",
     startedAt: "",
     finishedAt: "x",
     score: 99,
+    rounds: [99, 0, 0, 0, 0],
   };
+  const all: AllTime = {};
+  addAgg(all, "world", "a", 50, 200000, true);
 
-  const board = (me: string, map: "world" | "thailand" = "world") =>
-    buildBoard(db, map, "2026-12-29", "2026-12-28", me);
-  const a = board("a");
+  const board = buildBoard(users, week, all, "world", "2026-12-29", "a");
+  assert.equal(MIN_ROUNDS, 10);
   assert.deepEqual(
-    a.week.map((r) => [r.rank, r.name, r.total, r.played]),
+    board.week.map((r) => [
+      r.rank,
+      r.name,
+      r.rounds,
+      r.avg,
+      r.wins,
+      r.games,
+      r.restarts,
+    ]),
     [
-      [1, "Aom", 15000, 2],
-      [1, "Ben", 15000, 1],
-      [3, "Cat", 0, 0],
+      [1, "Aom", 11, 3455, 0, 2, 0], // (20000 + 18000) / 11
+      [2, "Ben", 12, 3000, 1, 2, 0], // (24000 + 12000) / 12, won the two-player game
+      [null, "Cat", 0, 0, 0, 0, 1], // under MIN_ROUNDS: listed, not ranked
     ],
   );
-  const ben = a.week.find((r) => r.id === "b");
-  assert.deepEqual(ben?.days.slice(0, 2), [
-    { score: 15000, restarts: 1 },
-    null,
-  ]);
-  assert.deepEqual(a.all[0], {
+  assert.deepEqual(board.all[0], {
     rank: 1,
     id: "a",
     name: "Aom",
-    total: 35000,
-    games: 3,
-    avg: 11667,
-    best: 20000,
+    rounds: 50,
+    points: 200000,
+    games: 1,
+    wins: 1,
+    avg: 4000,
+    restarts: 0,
   });
-  assert.deepEqual(a.today, { state: "done", score: 5000 });
-  assert.deepEqual(board("b").today, { state: "playing", restarts: 0 });
-  assert.deepEqual(board("c").today, { state: "new" });
-  assert.equal(board("c", "thailand").week[0].total, 99);
+  assert.equal(board.all[1].rank, null);
+  assert.deepEqual(board.today, { state: "done", score: 20000 });
+  assert.deepEqual(
+    buildBoard(users, week, all, "world", "2026-12-29", "c").today,
+    { state: "playing", restarts: 1 },
+  );
+  assert.deepEqual(
+    buildBoard(users, week, all, "world", "2026-12-29", "b").today,
+    { state: "new" },
+  );
+  assert.equal(
+    buildBoard(users, week, all, "thailand", "2026-12-29", "c").week.find(
+      (r) => r.id === "c",
+    )?.points,
+    99,
+  );
 });

@@ -45,14 +45,14 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ha, hb);
 }
 
-export function hashPin(pin: string): string {
+export function hashPassword(password: string): string {
   const salt = randomBytes(16);
-  return `${salt.toString("hex")}:${scryptSync(pin, salt, 32).toString("hex")}`;
+  return `${salt.toString("hex")}:${scryptSync(password, salt, 32).toString("hex")}`;
 }
 
-export function checkPin(pin: string, stored: string): boolean {
+export function checkPassword(password: string, stored: string): boolean {
   const [salt, hash] = stored.split(":");
   const want = Buffer.from(hash ?? "", "hex");
   if (!salt || want.length !== 32) return false;
-  return timingSafeEqual(scryptSync(pin, Buffer.from(salt, "hex"), 32), want);
+  return timingSafeEqual(scryptSync(password, Buffer.from(salt, "hex"), 32), want);
 }

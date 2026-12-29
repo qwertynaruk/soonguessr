@@ -1,56 +1,101 @@
-import type { MapId } from './geo.ts';
-import { playKey, type Db, type Play } from './model.ts';
-import { weekDates } from './time.ts';
+import type { MapId } from "./geo.ts";
+import {
+  addAgg,
+  playKey,
+  winners,
+  type Agg,
+  type AllTime,
+  type Users,
+  type WeekDoc,
+} from "./model.ts";
 
-export type DayCell = { score: number; restarts: number } | null;
-export type WeekRow = { rank: number; id: string; name: string; total: number; played: number; days: DayCell[] };
-export type AllRow = { rank: number; id: string; name: string; total: number; games: number; avg: number; best: number };
+// Rooms can be 4 to 10 rounds, so players are compared on points per round.
+// With fewer rounds than this, one lucky round could top the table.
+export const MIN_ROUNDS = 10;
+
+export type Row = Agg & {
+  rank: number | null;
+  id: string;
+  name: string;
+  avg: number;
+  restarts: number;
+};
 export type TodayState =
-  | { state: 'new' }
-  | { state: 'playing'; restarts: number }
-  | { state: 'done'; score: number };
-export type MapBoard = { today: TodayState; week: WeekRow[]; all: AllRow[] };
+  | { state: "new" }
+  | { state: "playing"; restarts: number }
+  | { state: "done"; score: number };
+export type MapBoard = { today: TodayState; week: Row[]; all: Row[] };
 
-const done = (p: Play | undefined): p is Play & { score: number } => !!p?.finishedAt && typeof p.score === 'number';
-
-// Equal totals share a rank (1, 2, 2, 4); names break display order.
-function ranked<T extends { total: number; name: string }>(rows: T[]): (T & { rank: number })[] {
-  const sorted = [...rows].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'th'));
-  return sorted.map((row) => ({ ...row, rank: 1 + sorted.filter((o) => o.total > row.total).length }));
+/** Daily attempts and room games of one week, summed per player. */
+function weekTotals(week: WeekDoc, map: MapId) {
+  const acc: AllTime = {};
+  const restarts: Record<string, number> = {};
+  for (const p of Object.values(week.plays)) {
+    if (p.map !== map) continue;
+    if (p.finishedAt && typeof p.score === "number")
+      addAgg(acc, map, p.user, p.rounds?.length ?? 5, p.score, false);
+    if (p.restarts) restarts[p.user] = (restarts[p.user] ?? 0) + p.restarts;
+  }
+  for (const g of week.games) {
+    if (g.map !== map) continue;
+    const won = winners(g);
+    for (const p of g.players)
+      addAgg(acc, map, p.user, g.rounds, p.points, won.has(p.user));
+  }
+  return { totals: acc[map] ?? {}, restarts };
 }
 
-export function buildBoard(db: Db, map: MapId, today: string, weekStartDate: string, me: string): MapBoard {
-  const dates = weekDates(weekStartDate);
-  const finished = Object.values(db.plays).filter((p) => p.map === map && done(p));
-
-  const week = db.users.map((u) => {
-    const days: DayCell[] = dates.map((d) => {
-      const p = db.plays[playKey(d, map, u.id)];
-      return done(p) ? { score: p.score, restarts: p.restarts ?? 0 } : null;
-    });
-    const total = days.reduce((sum, c) => sum + (c?.score ?? 0), 0);
-    return { id: u.id, name: u.name, total, played: days.filter(Boolean).length, days };
-  });
-
-  const all = db.users.map((u) => {
-    const scores = finished.filter((p) => p.user === u.id).map((p) => p.score as number);
-    const total = scores.reduce((a, b) => a + b, 0);
+function toRows(
+  users: Users,
+  totals: Record<string, Agg>,
+  restarts: Record<string, number> = {},
+): Row[] {
+  const rows: Row[] = Object.values(users).map((u) => {
+    const a = totals[u.id] ?? { rounds: 0, points: 0, games: 0, wins: 0 };
     return {
+      ...a,
       id: u.id,
       name: u.name,
-      total,
-      games: scores.length,
-      avg: scores.length ? Math.round(total / scores.length) : 0,
-      best: scores.length ? Math.max(...scores) : 0,
+      restarts: restarts[u.id] ?? 0,
+      avg: a.rounds ? Math.round(a.points / a.rounds) : 0,
+      rank: null,
     };
   });
+  const ranked = rows.filter((r) => r.rounds >= MIN_ROUNDS);
+  const rest = rows.filter((r) => r.rounds < MIN_ROUNDS);
+  ranked.sort(
+    (a, b) =>
+      b.avg - a.avg ||
+      b.rounds - a.rounds ||
+      a.name.localeCompare(b.name, "th"),
+  );
+  rest.sort(
+    (a, b) => b.rounds - a.rounds || a.name.localeCompare(b.name, "th"),
+  );
+  // Equal averages share a rank (1, 2, 2, 4).
+  for (const r of ranked)
+    r.rank = 1 + ranked.filter((o) => o.avg > r.avg).length;
+  return [...ranked, ...rest];
+}
 
-  const mine = db.plays[playKey(today, map, me)];
+export function buildBoard(
+  users: Users,
+  week: WeekDoc,
+  all: AllTime,
+  map: MapId,
+  today: string,
+  me: string,
+): MapBoard {
+  const mine = week.plays[playKey(today, map, me)];
   const todayState: TodayState = !mine
-    ? { state: 'new' }
-    : done(mine)
-      ? { state: 'done', score: mine.score }
-      : { state: 'playing', restarts: mine.restarts ?? 0 };
-
-  return { today: todayState, week: ranked(week), all: ranked(all) };
+    ? { state: "new" }
+    : mine.finishedAt && typeof mine.score === "number"
+      ? { state: "done", score: mine.score }
+      : { state: "playing", restarts: mine.restarts ?? 0 };
+  const { totals, restarts } = weekTotals(week, map);
+  return {
+    today: todayState,
+    week: toRows(users, totals, restarts),
+    all: toRows(users, all[map] ?? {}),
+  };
 }

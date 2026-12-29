@@ -1,4 +1,6 @@
 export type LatLng = { lat: number; lng: number };
+/** A Street View spot: where it is, which way the camera starts and the panorama id. */
+export type Loc = LatLng & { heading: number; pano: string };
 
 export const ROUNDS = 5;
 

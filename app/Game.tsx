@@ -7,6 +7,7 @@ import {
   distanceKm,
   points,
   type LatLng,
+  type Loc,
   type MapId,
 } from "@/lib/geo.ts";
 import {
@@ -14,11 +15,11 @@ import {
   api,
   fmt,
   km as fmtKm,
+  message,
   saveToken,
   savedToken,
-  type Loc,
 } from "./client.ts";
-import { AUTH_FAILURE_EVENT, MAP_ID, loadGoogleMaps } from "./gmaps.ts";
+import Stage, { type StageApi } from "./Stage.tsx";
 
 export type Mode = "daily" | "practice";
 type Phase =
@@ -33,7 +34,6 @@ type RoundResult = {
   km: number | null;
   late: boolean;
   answer: LatLng;
-  guess: LatLng | null;
 };
 type DailyRound =
   | {
@@ -47,25 +47,12 @@ type DailyRound =
     }
   | { status: "done"; score: number };
 type DailyGuess = {
-  result: Omit<RoundResult, "guess">;
+  result: RoundResult;
   token?: string;
   final?: { score: number; rounds: number[] };
 };
-type Maps = {
-  pano: google.maps.StreetViewPanorama;
-  map: google.maps.Map;
-  Marker: typeof google.maps.marker.AdvancedMarkerElement;
-  Pin: typeof google.maps.marker.PinElement;
-  Polyline: typeof google.maps.Polyline;
-  Bounds: typeof google.maps.LatLngBounds;
-  guess?: google.maps.marker.AdvancedMarkerElement;
-  answer?: google.maps.marker.AdvancedMarkerElement;
-  line?: google.maps.Polyline;
-};
 
-const message = (e: unknown) =>
-  e instanceof Error ? e.message : "เกิดข้อผิดพลาด";
-
+/** Single play: today's challenge (server-scored, timed) or practice (scored here, untimed). */
 export default function Game({
   mode,
   map,
@@ -78,18 +65,12 @@ export default function Game({
   onExit: () => void;
 }) {
   const cfg = MAPS[map];
-  const svEl = useRef<HTMLDivElement>(null);
-  const mapEl = useRef<HTMLDivElement>(null);
-  // Google objects and per-round data live in refs: map listeners read them outside React renders.
-  const gm = useRef<Maps | null>(null);
+  const stage = useRef<StageApi | null>(null);
   const loc = useRef<Loc | null>(null);
-  const guess = useRef<LatLng | null>(null);
   const token = useRef<string | null>(null);
   const date = useRef(today);
   const scoresRef = useRef<number[]>([]);
   const phaseRef = useRef<Phase>("loading");
-  const fallbackTried = useRef(false);
-  const fitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const [phase, setPhaseState] = useState<Phase>("loading");
   const [status, setStatus] = useState<string | null>("กำลังโหลด Google Maps…");
@@ -98,7 +79,7 @@ export default function Game({
   const [round, setRound] = useState(0);
   const [scores, setScores] = useState<number[]>([]);
   const [last, setLast] = useState<RoundResult | null>(null);
-  const [hasGuess, setHasGuess] = useState(false);
+  const [hasPin, setHasPin] = useState(false);
   const [deadline, setDeadline] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [final, setFinal] = useState<number | null>(null);
@@ -119,111 +100,54 @@ export default function Game({
     setScores(list);
   }
 
-  function clearMarks() {
-    const g = gm.current;
-    if (!g) return;
-    if (g.guess) g.guess.map = null;
-    if (g.answer) g.answer.map = null;
-    g.line?.setMap(null);
-    g.guess = g.answer = g.line = undefined;
-  }
-
-  function show(l: Loc) {
-    const g = gm.current;
-    if (!g) return;
-    loc.current = l;
-    fallbackTried.current = false;
-    g.map.setCenter(cfg.center);
-    g.map.setZoom(cfg.zoom);
-    // Same pano twice in a row fires no status change, so don't wait for one.
-    setStatus(g.pano.getPano() === l.pano ? null : "กำลังโหลดภาพ Street View…");
-    g.pano.setPano(l.pano);
-    g.pano.setPov({ heading: l.heading, pitch: 0 });
-    g.pano.setZoom(0);
-  }
-
-  function onPanoStatus() {
-    const g = gm.current;
-    const l = loc.current;
-    if (!g || !l) return;
-    if (String(g.pano.getStatus()) === "OK") return setStatus(null);
-    if (!fallbackTried.current) {
-      // The saved pano id is gone: look for current imagery at the same spot.
-      fallbackTried.current = true;
-      g.pano.setPosition({ lat: l.lat, lng: l.lng });
-      return;
-    }
-    setStatus("โหลดภาพจุดนี้ไม่ได้ ทายจากแผนที่ได้เลย");
-  }
-
-  function placeGuess(ll: LatLng) {
-    const g = gm.current;
-    if (!g || phaseRef.current !== "guessing") return;
-    guess.current = ll;
-    setHasGuess(true);
-    if (g.guess) g.guess.position = ll;
-    else
-      g.guess = new g.Marker({
-        map: g.map,
-        position: ll,
-        content: new g.Pin({
-          background: "#3b82f6",
-          borderColor: "#1e3a8a",
-          glyphColor: "#ffffff",
-        }),
-      });
-  }
-
   async function nextRound() {
-    clearMarks();
-    guess.current = null;
-    setHasGuess(false);
     setLast(null);
     setNotice(null);
     setDeadline(null);
     setPhase("loading");
     setStatus(`กำลังเตรียมรอบ ${scoresRef.current.length + 1}/${ROUNDS}…`);
     try {
+      let l: Loc;
       if (mode === "practice") {
-        const { loc: l } = await api<{ loc: Loc }>(`/api/practice?map=${map}`);
+        l = (await api<{ loc: Loc }>(`/api/practice?map=${map}`)).loc;
         setRound(scoresRef.current.length);
-        show(l);
-        setPhase("guessing");
-        return;
-      }
-      const saved = token.current ?? savedToken(map, today);
-      let r: DailyRound;
-      try {
-        r = await api<DailyRound>(
-          "/api/daily/round",
-          saved ? { token: saved } : { map },
-        );
-      } catch (e) {
-        if (
-          !(
-            saved &&
-            !token.current &&
-            e instanceof ApiError &&
-            e.status === 400
+      } else {
+        const saved = token.current ?? savedToken(map, today);
+        let r: DailyRound;
+        try {
+          r = await api<DailyRound>(
+            "/api/daily/round",
+            saved ? { token: saved } : { map },
+          );
+        } catch (e) {
+          if (
+            !(
+              saved &&
+              !token.current &&
+              e instanceof ApiError &&
+              e.status === 400
+            )
           )
-        )
-          throw e;
-        saveToken(map, today, null); // stale token from an old secret or build
-        r = await api<DailyRound>("/api/daily/round", { map });
+            throw e;
+          saveToken(map, today, null); // stale token from an old secret or build
+          r = await api<DailyRound>("/api/daily/round", { map });
+        }
+        if (r.status === "done") {
+          setFinal(r.score);
+          setStatus(null);
+          setPhase("summary");
+          return;
+        }
+        token.current = r.token;
+        date.current = r.date;
+        saveToken(map, r.date, r.token);
+        setScoresBoth(r.scores);
+        setRound(r.round);
+        setDeadline(Date.now() + r.msLeft);
+        l = r.loc;
       }
-      if (r.status === "done") {
-        setFinal(r.score);
-        setStatus(null);
-        setPhase("summary");
-        return;
-      }
-      token.current = r.token;
-      date.current = r.date;
-      saveToken(map, r.date, r.token);
-      setScoresBoth(r.scores);
-      setRound(r.round);
-      setDeadline(Date.now() + r.msLeft);
-      show(r.loc);
+      loc.current = l;
+      stage.current?.show(l);
       setPhase("guessing");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401)
@@ -232,48 +156,10 @@ export default function Game({
     }
   }
 
-  function reveal(res: RoundResult) {
-    const g = gm.current;
-    if (!g) return;
-    g.answer = new g.Marker({
-      map: g.map,
-      position: res.answer,
-      zIndex: 2,
-      content: new g.Pin({
-        background: "#22c55e",
-        borderColor: "#14532d",
-        glyphColor: "#ffffff",
-      }),
-    });
-    const fit = () => {
-      if (!res.guess) {
-        g.map.setCenter(res.answer);
-        g.map.setZoom(Math.max(cfg.zoom, 4));
-        return;
-      }
-      const b = new g.Bounds();
-      b.extend(res.guess);
-      b.extend(res.answer);
-      g.map.fitBounds(b, 60);
-    };
-    if (res.guess) {
-      g.line = new g.Polyline({
-        map: g.map,
-        path: [res.guess, res.answer],
-        geodesic: true,
-        strokeColor: "#facc15",
-        strokeWeight: 3,
-      });
-    }
-    // The map panel grows for the result view; fit once it has its new size.
-    clearTimeout(fitTimer.current);
-    fitTimer.current = setTimeout(fit, 150);
-  }
-
   async function submit() {
     const l = loc.current;
     if (phaseRef.current !== "guessing" || !l) return;
-    const gs = guess.current;
+    const gs = stage.current?.pin() ?? null;
     setPhase("submitting");
     setNotice(null);
     try {
@@ -283,7 +169,7 @@ export default function Game({
           token: token.current,
           guess: gs,
         });
-        res = { ...r.result, guess: gs };
+        res = r.result;
         if (r.token) {
           token.current = r.token;
           saveToken(map, date.current, r.token);
@@ -300,14 +186,16 @@ export default function Game({
           km: d,
           late: false,
           answer: { lat: l.lat, lng: l.lng },
-          guess: gs,
         };
       }
       setScoresBoth([...scoresRef.current, res.points]);
       setLast(res);
       setDeadline(null);
       setStatus(null);
-      reveal(res);
+      stage.current?.reveal(
+        res.answer,
+        gs ? [{ pos: gs, color: "#3b82f6" }] : [],
+      );
       setPhase("result");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401)
@@ -340,83 +228,6 @@ export default function Game({
     onExit();
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    const onAuthFailure = () =>
-      fatal(
-        "Google Maps ไม่รับ API key นี้ (ตรวจ billing, HTTP referrer และ API ที่เปิดไว้)",
-      );
-    window.addEventListener(AUTH_FAILURE_EVENT, onAuthFailure);
-    (async () => {
-      try {
-        await loadGoogleMaps();
-        const [sv, maps, marker, core] = await Promise.all([
-          google.maps.importLibrary(
-            "streetView",
-          ) as Promise<google.maps.StreetViewLibrary>,
-          google.maps.importLibrary("maps") as Promise<google.maps.MapsLibrary>,
-          google.maps.importLibrary(
-            "marker",
-          ) as Promise<google.maps.MarkerLibrary>,
-          google.maps.importLibrary("core") as Promise<google.maps.CoreLibrary>,
-        ]);
-        if (cancelled || !svEl.current || !mapEl.current) return;
-        const pano = new sv.StreetViewPanorama(svEl.current, {
-          addressControl: false,
-          showRoadLabels: false,
-          linksControl: true,
-          clickToGo: true,
-          fullscreenControl: false,
-          enableCloseButton: false,
-          imageDateControl: false,
-          motionTracking: false,
-          motionTrackingControl: false,
-          // Bottom-right is under the guess map.
-          panControlOptions: { position: core.ControlPosition.LEFT_BOTTOM },
-          zoomControlOptions: { position: core.ControlPosition.LEFT_BOTTOM },
-        });
-        pano.addListener("status_changed", onPanoStatus);
-        const gmap = new maps.Map(mapEl.current, {
-          center: cfg.center,
-          zoom: cfg.zoom,
-          mapId: MAP_ID,
-          disableDefaultUI: true,
-          zoomControl: true,
-          clickableIcons: false,
-          gestureHandling: "greedy",
-        });
-        gmap.addListener(
-          "click",
-          (e: google.maps.MapMouseEvent) =>
-            e.latLng && placeGuess(e.latLng.toJSON()),
-        );
-        gm.current = {
-          pano,
-          map: gmap,
-          Marker: marker.AdvancedMarkerElement,
-          Pin: marker.PinElement,
-          Polyline: maps.Polyline,
-          Bounds: core.LatLngBounds,
-        };
-        await nextRound();
-      } catch (e) {
-        if (!cancelled) fatal(message(e));
-      }
-    })();
-    return () => {
-      cancelled = true;
-      window.removeEventListener(AUTH_FAILURE_EVENT, onAuthFailure);
-      clearTimeout(fitTimer.current);
-      const g = gm.current;
-      if (g) {
-        google.maps.event.clearInstanceListeners(g.pano);
-        google.maps.event.clearInstanceListeners(g.map);
-      }
-      gm.current = null;
-    };
-    // Runs once per mounted game; everything it touches lives in refs.
-  }, []);
-
   // Round clock (daily only). At zero the current pin is sent, or "no guess".
   useEffect(() => {
     if (phase !== "guessing" || deadline === null) return;
@@ -438,7 +249,35 @@ export default function Game({
 
   return (
     <div className="game">
-      <div ref={svEl} className="sv" />
+      <Stage
+        map={map}
+        canGuess={phase === "guessing"}
+        big={phase === "result"}
+        onReady={(a) => {
+          stage.current = a;
+          void nextRound();
+        }}
+        onPin={setHasPin}
+        onStatus={setStatus}
+        onFatal={fatal}
+      >
+        {playing && (
+          <div className="guess-bar">
+            {notice && <div className="notice">{notice}</div>}
+            <button
+              className="primary"
+              disabled={!hasPin || phase === "submitting"}
+              onClick={() => void submit()}
+            >
+              {phase === "submitting"
+                ? "กำลังส่งคำตอบ…"
+                : hasPin
+                  ? "ทาย"
+                  : "คลิกแผนที่เพื่อปักหมุด"}
+            </button>
+          </div>
+        )}
+      </Stage>
       {status && (playing || phase === "loading") && (
         <div className="status">{status}</div>
       )}
@@ -457,26 +296,6 @@ export default function Game({
           </span>
         )}
         <button onClick={exit}>ออก</button>
-      </div>
-
-      <div className={phase === "result" ? "guess big" : "guess"}>
-        <div ref={mapEl} className="gmap" />
-        {playing && (
-          <div className="guess-bar">
-            {notice && <div className="notice">{notice}</div>}
-            <button
-              className="primary"
-              disabled={!hasGuess || phase === "submitting"}
-              onClick={() => void submit()}
-            >
-              {phase === "submitting"
-                ? "กำลังส่งคำตอบ…"
-                : hasGuess
-                  ? "ทาย"
-                  : "คลิกแผนที่เพื่อปักหมุด"}
-            </button>
-          </div>
-        )}
       </div>
 
       {phase === "result" && last && (
