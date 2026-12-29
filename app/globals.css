@@ -1,0 +1,354 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: #0b1220;
+  color: #e5e7eb;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Noto Sans Thai",
+    "Thonburi",
+    sans-serif;
+  font-size: 15px;
+}
+
+h1,
+h2 {
+  margin: 0 0 8px;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+}
+
+button {
+  font: inherit;
+  color: #f9fafb;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button.primary {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+input {
+  font: inherit;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #374151;
+  background: #0b1220;
+  color: inherit;
+}
+
+.meta {
+  color: #9ca3af;
+  font-size: 0.875rem;
+}
+
+.error {
+  color: #fca5a5;
+}
+
+.status-text {
+  font-size: 1.05rem;
+}
+
+/* Home */
+.page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+}
+
+.center {
+  min-height: 100vh;
+  place-content: center;
+}
+
+.card {
+  background: #111827;
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.login {
+  width: min(360px, 92vw);
+  display: grid;
+  gap: 12px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.top h1 {
+  margin: 0;
+  margin-right: auto;
+}
+
+.tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.tab.on {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.tabs.small .tab {
+  padding: 5px 10px;
+  font-size: 0.875rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.cards .card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  justify-items: start;
+}
+
+.cards p {
+  margin: 0;
+}
+
+.board-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.board-head h2 {
+  margin: 0;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 7px 8px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid #1f2937;
+}
+
+th.name,
+td.name {
+  text-align: left;
+}
+
+th {
+  color: #9ca3af;
+  font-weight: 600;
+}
+
+.today {
+  background: rgba(37, 99, 235, 0.12);
+}
+
+tr.me td {
+  color: #fde68a;
+}
+
+footer {
+  text-align: center;
+  padding-bottom: 12px;
+}
+
+/* Game */
+.game {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.sv {
+  position: absolute;
+  inset: 0;
+}
+
+.status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: rgba(17, 24, 39, 0.9);
+  font-size: 1.05rem;
+  pointer-events: none;
+}
+
+.hud {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(17, 24, 39, 0.85);
+}
+
+.hud button {
+  margin-left: auto;
+  padding: 4px 12px;
+}
+
+.timer.low {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.guess {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 360px;
+  height: 260px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #374151;
+  background: #111827;
+}
+
+.guess:not(.big):hover {
+  width: 620px;
+  height: 440px;
+}
+
+.guess.big {
+  width: min(960px, 94vw);
+  height: 68vh;
+}
+
+.gmap {
+  flex: 1;
+}
+
+.guess-bar {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+}
+
+.notice {
+  color: #fca5a5;
+  font-size: 0.875rem;
+}
+
+.result-card {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, 94vw);
+}
+
+.card-head {
+  display: grid;
+  gap: 10px;
+}
+
+.actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.summary {
+  width: min(420px, 92vw);
+  display: grid;
+  gap: 8px;
+}
+
+.summary ol {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.big-score {
+  font-size: 2rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .guess,
+  .guess:not(.big):hover {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    height: 40vh;
+  }
+
+  .guess.big {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    height: 58vh;
+  }
+
+  /* The HUD wraps to two lines on phones. */
+  .result-card {
+    top: 80px;
+  }
+}
