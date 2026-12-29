@@ -18,7 +18,7 @@
 
 1. ใน Google Cloud Console เลือก project ที่ผูก billing ไว้ แล้วเปิด **Maps JavaScript API**
 2. สร้าง API key แล้วตั้งค่าดังนี้
-   - **Application restrictions:** เลือก Websites แล้วใส่ `https://<โดเมน>.vercel.app/*` กับ `http://localhost:3000/*`
+   - **Application restrictions:** เลือก Websites แล้วใส่ `https://<โดเมน>.vercel.app/*` กับ `http://localhost:3000/*` (ถ้า `npm run dev` ขึ้นพอร์ตอื่น เช่น 3001 ให้ใส่พอร์ตนั้นด้วย)
    - **API restrictions:** เลือกแค่ Maps JavaScript API
 3. ตั้งเพดานกันเงินออก
    - ไปที่ Google Maps Platform → Quotas แล้วลด quota รายวันของ Maps JavaScript API ให้ต่ำกว่าโควตาฟรี (Street View ฟรีเดือนละ 5,000 ครั้ง หรือประมาณ 160 ครั้งต่อวัน) quota นี้รีเซ็ตตอนเที่ยงคืนเวลาแปซิฟิก ซึ่งตรงกับประมาณ 14:00–15:00 เวลาไทย
