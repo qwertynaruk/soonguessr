@@ -210,6 +210,12 @@ footer {
   inset: 0;
 }
 
+/* Google's widgets set z-index inside; without this Street View paints over the HUD and guess map. */
+.sv,
+.guess {
+  isolation: isolate;
+}
+
 .status {
   position: absolute;
   top: 50%;
